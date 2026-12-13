@@ -1,0 +1,20 @@
+ERC report (2026-12-13T12:57:55+0530, Encoding UTF8)
+Report includes: Errors, Warnings
+
+***** Sheet /
+
+***** Sheet /Control/
+
+***** Sheet /Operands/
+
+***** Sheet /Arithmetic/
+
+***** Sheet /Register/
+
+***** Sheet /Readback/
+
+***** Sheet /Probes/
+
+***** Sheet /Bypass/
+
+ ** ERC messages: 0  Errors 0  Warnings 0
