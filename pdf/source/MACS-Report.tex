@@ -1,0 +1,257 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=21mm,top=23mm,bottom=22mm,headheight=15pt]{geometry}
+\usepackage[scaled=.94]{helvet}
+\usepackage{amsmath,amssymb,graphicx,booktabs,fancyhdr,tikz}
+\usetikzlibrary{arrows.meta}
+\usepackage[colorlinks=true,urlcolor=teal,linkcolor=teal,pdftitle={MACS | Matrix Arithmetic Computing System},pdfauthor={MACS project}]{hyperref}
+\renewcommand{\familydefault}{\sfdefault}
+\definecolor{navy}{HTML}{112F42}\definecolor{sea}{HTML}{00786D}\definecolor{mist}{HTML}{E8F4F1}\definecolor{rust}{HTML}{BA5029}
+\pagestyle{fancy}\fancyhf{}\fancyhead[L]{\small\bfseries\color{sea}MACS\quad /\quad ENGINEERING REPORT}\fancyhead[R]{\small REV A\quad 14 DEC 2026}\fancyfoot[L]{\small Signed matrix engine\quad /\quad Design and simulation}\fancyfoot[R]{\bfseries\thepage}
+\renewcommand{\headrulewidth}{0.35pt}\setlength{\parindent}{0pt}\setlength{\parskip}{6pt}\renewcommand{\arraystretch}{1.22}
+\newcommand{\page}[2]{\clearpage\pdfbookmark[1]{#2}{p#1}{\small\bfseries\color{sea}#1}\par{\fontsize{24}{28}\selectfont\bfseries #2}\par\medskip}
+\newcommand{\sub}[1]{\par\medskip{\large\color{sea}\bfseries #1}\par}
+\newcommand{\capn}[1]{\par{\small\color{sea}#1}\par}
+\newcommand{\call}[1]{\par\medskip\begingroup\setlength{\fboxsep}{10pt}\colorbox{mist}{\parbox{\dimexpr\linewidth-20pt}{#1}}\endgroup\par}
+\newcommand{\pic}[2]{\par\centerline{\includegraphics[width=#1\linewidth]{#2}}}
+\newcommand{\ttt}[1]{\texttt{\detokenize{#1}}}
+\begin{document}\color{navy}\raggedright
+\thispagestyle{empty}\pdfbookmark[0]{MACS | Project report}{cover}
+{\color{sea}\bfseries HARDWARE DESIGN\quad /\quad REVISION A\hfill 14 DEC 2026}\par
+\vspace{6mm}
+{\fontsize{48}{52}\selectfont\bfseries MACS}\par
+{\fontsize{22}{26}\selectfont Matrix Arithmetic Computing System}\par
+\vspace{2mm}
+I designed this 24-bit matrix engine so I could pause a multiplication and trace the answer back to individual bits.
+\vspace{3mm}\pic{.78}{01-Assembled.png}
+\capn{KiCad assembly render. The component models illustrate placement and package scale.}
+\call{\textbf{Design status}\quad I completed the KiCad layout and checked the logic in Logisim. The three partial sums and all nine matrix entries matched my calculations. This report covers design and simulation. It includes no physical measurements.}
+\vfill
+{\small\bfseries 02\enspace Architecture\quad 03\enspace Arithmetic\quad 04\enspace Control\quad 05\enspace PCB\quad 06--08\enspace Simulation\quad 09\enspace Validation\quad 10\enspace Sources}
+\page{01}{Why I used a single accumulator}
+I started with a dot product whose answer is zero. That gave me a useful test. A register held in reset also reads zero, so I needed to see the sum change between terms. I designed MACS around a single accumulator that I can inspect after each addition or subtraction.
+
+For each output cell, I pair one row of $A$ with one column of $B$. I clear the accumulator once, then keep its contents as I load each new pair of operands.
+\[
+ C_{ij}=\sum_{k=0}^{K-1} A_{ik} B_{kj},\qquad
+ A\in\mathbb{Z}^{M\times K},\quad B\in\mathbb{Z}^{K\times N}.
+\]
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm,box/.style={rounded corners=3pt,draw=sea,fill=mist,minimum height=1.14cm,minimum width=2.65cm,align=center,font=\small\bfseries},arr/.style={-{Stealth[length=2mm]},thick,navy},every node/.style={font=\small}]
+\node[box] (p) at (1.5,4.8) {Pico\\RAM + control};
+\node[box] (x) at (5.5,4.8) {X register\\24 bits};
+\node[box] (y) at (1.5,2) {Y register\\8 bits};
+\node[box] (a) at (9.3,4.8) {XOR + adder\\24 bits};
+\node[box] (s) at (13.1,4.8) {Accumulator\\S};
+\node[box] (r) at (13.1,2) {Snapshot\\24 bits};
+\draw[arr] (p)--node[above]{byte}(x);
+\draw[arr] (p.250)--node[left]{byte}(y.110);
+\draw[arr] (y.70)--node[right]{Y[0]}(p.290);
+\draw[arr] (x)--node[above]{X}(a);
+\draw[arr] (a)--node[above]{D}(s);
+\draw[arr] (s.north)--++(0,.7)-|node[pos=.25,above]{S feedback}(a.north);
+\draw[arr] (s)--node[right]{copy}(r);
+\draw[arr,sea] (r.south)--++(0,-.65)-|node[pos=.25,below]{Serial readback to Pico, MSB first}(-.25,4.8)--(p.west);
+\draw[arr,rust] (p.330)--++(.95,0)--++(0,-.85)-|node[pos=.3,below]{SUB}(a.south);
+\end{tikzpicture}
+\end{center}
+\capn{Figure 1. The arithmetic loop closes through S. The Pico also supplies load, clear and clock signals.}
+\sub{Why split control from arithmetic?}
+I assigned indexing, USB commands and the bit counter to the Pico. It samples the physical low bit of Y to decide whether to pulse the accumulator clock. The logic stores both operands, forms each candidate sum and retains the result. Pausing the clocks makes the intermediate state available to a probe.
+\sub{Capacity and trade-offs}
+I limited the design to signed bytes from $-128$ to $127$ and dimensions from 1 to 6. A matrix-vector product uses $N=1$. Reusing one arithmetic path limits the number of ICs, but every scalar product takes eight bit decisions.
+\begin{center}
+\begin{tabular*}{.96\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}\toprule
+Square size & Cells & Products & Decisions & RAM (bytes)\\\midrule
+$1\times1$&1&1&8&6\\$3\times3$&9&27&216&54\\$6\times6$&36&216&1,728&216\\\bottomrule\end{tabular*}
+\end{center}
+RAM use is $MK+KN+4MN$ bytes for two byte arrays and 32-bit result slots. The estimate excludes firmware and communication buffers. No external RAM is required for these arrays.
+\page{02}{Signed arithmetic and bit order}
+\sub{Why I subtract on the eighth decision}
+Let $a$ be the multiplicand and $b_t$ the bits of the multiplier. Two's complement gives
+\[
+ ab=\sum_{t=0}^{6} b_t(a\,2^t)-b_7(a\,2^7).
+\]
+I sign-extend $a$ into X and load the raw byte of $b$ into Y. Each step tests Y[0]. A zero holds S. A one adds X for bits 0 through 6 and subtracts X for bit 7. Between decisions, I shift X left and Y logically right. This handles $-128$ without forming its absolute value in eight bits.
+\sub{One adder serves both operations}
+For a control bit $u=\mathrm{SUB}$, fan it out to 24 XOR inputs and to the low carry input. The candidate is
+\[
+ D=\left[S+\left(X\mathbin{\oplus}(u\cdot\mathtt{FFFFFF}_{16})\right)+u\right]\bmod 2^{24}.
+\]
+For $u=1$ the XOR gates complement X. The extra carry adds one, giving $S-X$. Only a rising accumulator edge commits D. The final carry is useful for unsigned tests and does not indicate signed overflow.
+\begin{center}
+\begin{tikzpicture}[x=2.47cm,y=1cm,>=Stealth]
+\foreach \i in {0,...,5}{
+\pgfmathtruncatemacro{\lo}{4*\i}\pgfmathtruncatemacro{\hi}{\lo+3}
+\node[draw=sea,fill=mist,rounded corners,minimum width=1.72cm,minimum height=.9cm,font=\small\bfseries] at (\i,0){\hi\,--\,\lo};
+\draw[->] (\i,.94)--(\i,.47);\draw[->](\i,-.47)--(\i,-.94);
+\ifnum\i>0\draw[->,thick] (\i-.65,0)--node[above,font=\scriptsize]{C\lo}(\i-.35,0);\fi}
+\node[above] at (2.5,1){S and conditional complement of X};
+\node[below] at (2.5,-1){D to accumulator inputs};
+\draw[->] (-.7,0)--node[above,font=\scriptsize]{SUB}(-.35,0);
+\draw[->] (5.35,0)--node[above,font=\scriptsize]{C24}(5.7,0);
+\end{tikzpicture}
+\end{center}
+\capn{Figure 2. Six HC283 stages propagate carry from the least significant nibble on the left.}
+\sub{Getting opposite shifts from the same chip}
+I wired both HC194 banks in the same shift mode. X maps Q0 through Q3 to increasing bit weights. Y maps them in reverse order. The same internal shift doubles X and halves unsigned Y. DATA7 feeds the upper 16 X inputs to preserve the sign during loading.
+\sub{Why 24 bits?}
+A product ranges from $-16{,}256$ to $16{,}384$. Six terms span $-97{,}536$ to $98{,}304$. Five completed terms and a partial contribution have magnitude at most $5(16{,}384)+16{,}256=98{,}176$. Signed 18-bit storage covers both bounds. I chose three full bytes because I can use identical eight-bit packages for storage and readback. That choice costs six extra bit lanes.
+\call{\textbf{Wide addition and subtraction.} Clear S, load $a$ into X and commit once. Load $b$ into X and commit again with SUB set for subtraction. Neither commit depends on Y. For example, $127-(-128)=255$.}
+\page{03}{Controller and serial readback}
+I used GP0 through GP20 on the original Pico. Sharing the input bus saves eight pins, and serial readback gives me access to all 24 bits through one data pin. The table uses GPIO numbers. All signals use 3.3 V logic. An \ttt{_N} suffix indicates active low.
+\begin{center}\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lll@{}}\toprule
+GPIO & Signal & Function from the Pico's perspective\\\midrule
+0--7 & \ttt{DATA0} through \ttt{DATA7} & Drive one shared operand byte\\
+8, 9 & \ttt{X_LOAD}, \ttt{Y_LOAD} & Select parallel load instead of shift\\
+10, 11 & \ttt{X_CLK}, \ttt{Y_CLK} & Pulse each operand bank separately\\
+12, 13 & \ttt{Y_BIT}, \ttt{SUB} & Read the low bit and select subtraction\\
+14, 15 & \ttt{ACC_CLR_N}, \ttt{ACC_CLK} & Clear S asynchronously or commit D\\
+16, 17 & \ttt{SNAP_N}, \ttt{RD_CLK} & Copy S and shift the copy\\
+18, 19 & \ttt{RD_BIT}, \ttt{MARK} & Read serial data and mark each product\\
+20 & \ttt{STEP_N} & Read the push-button to ground\\\bottomrule
+\end{tabular*}\end{center}
+\sub{Reading without destroying the sum}
+I connected three HC165 registers to capture S in parallel. Their serial outputs feed the next byte toward the high end. U26 pin 9 presents bit 23 as soon as the snapshot settles. The Pico takes 24 samples with only 23 intervening clock edges.
+\begin{center}
+\begin{tikzpicture}[x=.94cm,y=1cm,font=\small]
+\foreach \y/\sig in {3/SNAP\_N,2/RD\_CLK,1/RD\_BIT}{\node[left,font=\ttfamily\small] at (0,\y+.22){\sig};}
+\draw[thick,navy](0,3.5)-|(1,3)-|(3,3.5)--(14,3.5);
+\draw[thick,navy](0,2)-|(6,2.5)-|(7,2)-|(10,2.5)-|(11,2)--(14,2);
+\foreach \start/\stop/\bit in {1/6/23,6/10/22,10/14/21}{
+\draw[sea,thick](\start,1.25)--(\start+.18,1.5)--(\stop-.18,1.5)--(\stop,1.25)--(\stop-.18,1)--(\start+.18,1)--cycle;
+\node at ({(\start+\stop)/2},1.25){S[\bit]};}
+\foreach \x/\i in {4.5/1,8.5/2,12.5/3}{\draw[rust,dashed](\x,.8)--(\x,3.7);\node[below,rust] at (\x,.77){sample \i};}
+\end{tikzpicture}\end{center}
+\capn{Figure 3. Intended board sequence, drawn without a time scale. Sample 1 precedes the first rising edge. A premature edge loses the sign bit.}
+\sub{Converting the result}
+I assemble the sampled bits into an unsigned word $v$. For $v\ge 2^{23}$, I subtract $2^{24}$ in a wider signed type. Thus \ttt{FFFFEB} represents $16{,}777{,}195-16{,}777{,}216=-21$. A second snapshot must reproduce the same word while S is held.
+\call{\textbf{Startup.} Hold clocks and SUB low, assert clear and hold SNAP\_N high. Load known operands before releasing clear. Allow recovery time before the first commit. Debounce the step button and wait for release.}
+\page{04}{From logic blocks to a four-layer PCB}
+\begin{minipage}[c]{.55\linewidth}
+\includegraphics[width=\linewidth]{02-Top.png}
+\end{minipage}\hfill
+\begin{minipage}[c]{.41\linewidth}
+\textbf{Reading the board}\\[5pt]
+I placed the Pico at the upper left to keep the USB connector accessible. Six columns carry X from the low nibble on the left to the high nibble on the right. Each column groups a shifter, an XOR package and an adder.\\[6pt]
+The three accumulator ICs sit above their matching snapshot registers. The two Y stages occupy the lower left. I chose through-hole packages so I can reach individual pins with a probe.
+\end{minipage}
+\capn{Figure 4. Populated top view of the 187.96 by 170.94 mm board.}
+\sub{Component allocation}
+\begin{center}\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrl@{}}\toprule
+References & Part & Qty & Role\\\midrule
+A1 & Original Pico & 1 & Sequencing and USB interface\\
+U1--U8 & CD74HC194E & 8 & Six X and two Y stages\\
+U9--U14 & SN74HC86N & 6 & Conditional inversion of X\\
+U15--U20 & CD74HC283E & 6 & Four bits of addition per package\\
+U21--U23 & SN74HC273N & 3 & Registered feedback and clear\\
+U24--U26 & SN74HC165N & 3 & Parallel snapshot and serial output\\
+C1--C27 & Ceramic and bulk & 27 & 26 $\times$ 100 nF plus 10 $\mu$F at entry\\
+R1--R19 & 10 k$\Omega$ & 19 & Boot defaults and button bias\\
+J1--J21, SW1 & Headers and switch & 22 & Paired probe grounds and step input\\\bottomrule
+\end{tabular*}\end{center}
+\sub{Routing and power}
+I routed signals on the outer layers and used the inner layers for ground and 3.3 V. This gives the clocks a nearby return path. The layout uses 0.15 mm tracks, 0.20 mm nominal clearance and 0.60 mm vias with 0.30 mm drills. These dimensions still need a fabricator review.
+The Pico supplies the logic rail from physical pin 36. USB VBUS stays separate. The load budget and signal integrity require measurement before release.
+\page{05}{Tracing a signed multiply}
+I chose $7\times(-3)$ as the first term because the sign correction is easy to spot in the trace. The multiplier byte is \ttt{FD}, or $11111101_2$. Its low seven bits contribute $7\times125=875$. Bit 7 removes $7\times128=896$. The subtraction turns a large positive partial sum into $-21$.
+\begin{center}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}rrrrrr@{}}\toprule
+Bit & X before & Y before & Action & S after & S in hex\\\midrule
+0&000007&FD&$+7$&7&000007\\
+1&00000E&7E&Hold&7&000007\\
+2&00001C&3F&$+28$&35&000023\\
+3&000038&1F&$+56$&91&00005B\\
+4&000070&0F&$+112$&203&0000CB\\
+5&0000E0&07&$+224$&427&0001AB\\
+6&0001C0&03&$+448$&875&00036B\\
+7&000380&01&$-896$&$-21$&FFFFEB\\\bottomrule
+\end{tabular*}
+\end{center}
+\capn{Table 1. Logisim trace from DotProduct.csv. X and Y are hexadecimal. S comes from the state after each decision edge.}
+\sub{Why the final zero matters}
+The next pair loads $-2$ and $2$ while S retains $-21$. Only multiplier bit 1 is set, so S decreases by four. The final pair loads 5 and 5. Bits 0 and 2 contribute 5 and 20. I checked both intermediate values before accepting the final zero. A stuck reset cannot produce that sequence.
+\begin{center}
+\begin{tikzpicture}[x=3.65cm,y=.087cm]
+\foreach \v in {0,-10,-20,-30}{\draw[gray!30](0,\v)--(3,\v);\node[left] at (0,\v){\small $\v$};}
+\draw[very thick,sea](0,0)--(1,-21)--(2,-25)--(3,0);
+\foreach \i/\v/\lbl in {0/0/Clear,1/-21/FFFFEB,2/-25/FFFFE7,3/0/000000}{
+\fill[sea](\i,\v) circle (3pt);
+\node[above,fill=white,inner sep=1.5pt,font=\bfseries] at (\i,\v){$\v$};\node[below,font=\ttfamily] at (\i,-31){\lbl};}
+\end{tikzpicture}
+\end{center}
+\capn{Figure 5. Accumulated value at each term boundary. Lines connect discrete observations.}
+\call{\textbf{Observed in Logisim}\quad 24 bit decisions, 10 commits and one accumulator clear. The three 24-bit outputs decoded to $-21$, $-25$ and $0$.}
+\page{06}{Running the Logisim model}
+I used Logisim Evolution 4.0.0 to test the arithmetic independently of Pico firmware. In \ttt{Simulation/MACS.circ}, I can run \textbf{DotProduct} with automatic ticks or use the poke tool to step the clock. Each rising edge advances one instruction. HALT freezes the program counter.
+\pic{.98}{DotProduct-10.png}
+\capn{Figure 6. Live circuit at decimal cycle 10 (PC 00A). X is 000380, Y is 01, S is 00036B, and both TAKE and SUB are high. The next rising edge commits the subtraction.}
+\sub{What the ROM controls}
+I used a ROM to reproduce the control sequence. Each 17-bit word holds an operand byte and nine flags. The flags select X or Y loading, shift, multiply decision, subtraction, clear, snapshot, serial read and halt. The ROM supplies no partial products. The low bit of Y gates the commit enable.
+\sub{Where the model differs from the board}
+I used one clock with register enables in Logisim. It shifts and commits on the same edge using the pre-edge values. The PCB uses separate pulses. Its snapshot load is active low and asynchronous, while the model uses a synchronous enable. The result registers at the bottom of the screen stand in for the result slots in Pico RAM.
+\page{07}{Dense matrix test and serial evidence}
+I chose a dense signed matrix to exercise the carry chain and sign handling. My \textbf{Matrix3x3} circuit visits nine cells in row-major order. It clears S once per cell, processes three products, then reads a single 24-bit snapshot. The second row checks sign extension and results outside the signed byte range.
+\[
+\underbrace{\begin{bmatrix}7&-2&5\\-128&1&0\\3&4&-1\end{bmatrix}}_{A}
+\underbrace{\begin{bmatrix}-3&1&2\\2&-1&0\\5&3&-4\end{bmatrix}}_{B}
+=
+\underbrace{\begin{bmatrix}0&24&-6\\386&-129&-256\\-6&-4&10\end{bmatrix}}_{C}
+\]
+\pic{.79}{Matrix3x3-504.png}
+\capn{Figure 7. Matrix3x3 at HALT, cycle 504. In the output grid, C21 holds 000182 (386), C22 holds FFFF7F ($-129$) and C23 holds FFFF00 ($-256$).}
+\sub{Independent readback check}
+I checked the serial path separately from the result grid by rebuilding each word from 24 successive RD\_BIT observations. All nine decoded results matched both the expected matrix and the stored S values. Each cell takes $1+3(2+8)+1+24=56$ model cycles. These counts describe the ROM program. Physical execution time remains unmeasured.
+\page{08}{What I verified}
+\begin{center}\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lp{9.8cm}@{}}\toprule
+Evidence & Recorded result\\\midrule
+KiCad electrical checks & Zero schematic errors and warnings across eight sheets.\\
+KiCad PCB checks & Zero DRC violations, unconnected pads or footprint parity issues in the assembled project.\\
+Exported netlist model & 1,536 cases each for multiply, add and subtract passed, along with both six-term limits and the dense matrix.\\
+Logisim Evolution & DotProduct halted after 106 cycles and Matrix3x3 after 504. All 12 reconstructed serial words matched.\\
+Physical hardware & I have no physical measurements of supply current, timing, throughput or error rate.\\\bottomrule
+\end{tabular*}\end{center}
+\sub{Why the clock period alone is insufficient}
+I traced the longest arithmetic path from X clock-to-Q through the XOR, low adder, four carry stages and high sum into the HC273 setup interval. My timing budget includes propagation delay, setup, clock skew and margin. Check SUB-to-sum and S feedback separately. Also check minimum hold times on the shared-clock shift chains. A slower clock cannot correct a hold violation.
+\sub{My bench checklist}
+\textbf{1. Power and reset.} My checklist starts with pin one, socket orientation, clearance and rail resistance with power off. It also covers static and switching current, rail voltage under load and reset before the first commit.
+
+\textbf{2. Prove one slice.} My starting interval is 10 $\mu$s between control changes. I expect $15+1$ to produce zero with carry and $0-1$ to produce 15 without carry. The carry must be sampled before the commit changes the feedback. With both inputs set to \ttt{81}, one shift gives X = \ttt{FFFF02} and Y = \ttt{40}.
+
+\textbf{3. Inspect clock edges.} The critical measurement is at the farthest receiver with a short probe ground. SUB drives 25 inputs and DATA7 drives 18 operand inputs. Check edge quality and loading before deciding whether to add buffers.
+
+\textbf{4. Repeat the digital tests.} My eight trace signals are MARK, Y\_BIT, SUB, ACC\_CLK, Y\_CLK, SNAP\_N, RD\_CLK and RD\_BIT. My checks include repeated snapshots without a commit, all nine matrix entries and six copies of $(-128)(-128)$ and $(-128)(127)$.
+\call{\textbf{Acceptance targets}\quad The six-term extremes are 98,304 and $-97{,}536$. My acceptance criteria include at least 100 jobs with zero mismatches, plus a record of rail voltage, core time and USB round-trip time.}
+\page{09}{Reproduction and project references}
+\sub{Hardware and simulation files}
+I used KiCad 9 for \ttt{Assembled/MACS.kicad_pro}. Keep the local models folder beside the board. Use Alt+3 in PCB Editor to inspect the assembly. The original project contains \ttt{BOM.csv} and \ttt{BitMap.csv}, which map the component references and all 24 logic lanes.
+
+In \ttt{Simulation/}, open \textbf{Workbench} to exercise the bus manually. Pulse CLR, load 07 with XL, then FD with YL. Apply seven rising edges with MAC and SHIFT enabled. Apply one edge with MAC and SUB enabled. Deassert all other controls on each step. S should read \ttt{FFFFEB}.
+
+I recorded the circuit states with a Java 21 harness. The code in \ttt{Run.java} drives the Logisim engine and saves live states and hexadecimal CSV traces. Run \ttt{python3 check.py} from the simulation directory to verify both traces. The separate \ttt{MACS/verify.py} tests the schematic netlist using KiCad CLI.
+\sub{USB protocol specification}
+I specified decimal integers in row-major order. Each command requires a dimension, count and range check before any clock pulse. This example shows the request and expected response for my cancellation test.
+\begin{quote}\ttfamily
+MUL 1 3 1 7 -2 5 -3 2 5\\
+OK 1 1 0
+\end{quote}
+ADD and SUB take rows, columns and two equal-sized arrays. I included a stored demo and step mode in the specification for use without a terminal. The Pico firmware is unimplemented, so the exchange above is an example rather than a captured USB session.
+\sub{Design records and component references}
+I used the four project guides in \ttt{DOCS/} to define the scope, signed arithmetic, pin assignments and acceptance tests. The recorded evidence is in \ttt{MACS/ERC.txt}, \ttt{Assembled/DRC.txt}, \ttt{MACS/Verification.txt} and \ttt{Simulation/results.txt}.
+
+\textbf{Device documentation}\quad
+\href{https://datasheets.raspberrypi.com/pico/pico-datasheet.pdf}{Raspberry Pi Pico},
+\href{https://www.ti.com/lit/ds/symlink/cd74hc194.pdf}{CD74HC194},
+\href{https://www.ti.com/lit/ds/symlink/sn74hc86.pdf}{SN74HC86},
+\href{https://www.ti.com/lit/ds/symlink/cd74hc283.pdf}{CD74HC283},
+\href{https://www.ti.com/lit/ds/symlink/sn74hc273.pdf}{SN74HC273} and
+\href{https://www.ti.com/lit/ds/symlink/sn74hc165.pdf}{SN74HC165}.
+\sub{Appendix A\quad KiCad schematic set}
+The next eight pages preserve the original A2 sheets. Zoom in for individual pins. The sheets cover the system, controller, operands, arithmetic, accumulator, serial readback, probe connections and bypass capacitors.
+\clearpage
+\pagestyle{empty}
+\pdfpagewidth=594mm\pdfpageheight=420mm
+\foreach \num in {1,...,8}{\pdfximage page \num {Schematic.pdf}\shipout\vbox{\offinterlineskip\kern-1in\hbox{\kern-1in\pdfrefximage\pdflastximage}}}
+\end{document}

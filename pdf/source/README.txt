@@ -1,0 +1,1 @@
+Run pdflatex MACS-Report.tex twice in this directory. Use pdfLaTeX with TikZ, geometry, AMS fonts, helvet, fancyhdr, booktabs and hyperref. The appendix embeds the original KiCad schematic sheets at A2 size.
